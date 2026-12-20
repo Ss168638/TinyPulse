@@ -1,0 +1,22 @@
+#ifndef TINYPULSE_CONFIG_H
+#define TINYPULSE_CONFIG_H
+
+// Sensor: 1 = MAX30102 (I2C: D1=SCL, D2=SDA), 0 = Analog Pulse Sensor (A0)
+#define USE_MAX30102 1
+
+// Adafruit SSD1306 128x64 I2C OLED wired to D4 (SDA), D3 (SCL), 3V3, GND
+#define USE_OLED_DISPLAY 1
+#define OLED_SDA_PIN D4
+#define OLED_SCL_PIN D3
+#define OLED_WIDTH 128
+#define OLED_HEIGHT 64
+#define OLED_I2C_ADDR 0x3C
+
+#define SERIAL_BAUD 115200
+#define SAMPLE_RATE_HZ 50
+#define SAMPLE_INTERVAL_MS (1000 / SAMPLE_RATE_HZ)
+#define WINDOW_SIZE 150
+#define NUM_FEATURES 6
+#define ANALOG_PIN A0
+
+#endif

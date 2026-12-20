@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+*.egg-info/
+
+# PlatformIO / Build outputs
+.pio/
+build/
+*.bin
+*.elf
+*.hex
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Uncomment below if you prefer not to commit large local sensor recordings
+# datasets/raw/*.csv

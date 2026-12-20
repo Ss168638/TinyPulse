@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TinyPulse Visualizer</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    :root {
+      --bg-deep: #050811;
+      --bg-panel: rgba(13, 20, 36, 0.80);
+      --border-subtle: rgba(148, 163, 184, 0.14);
+      --valid: #10f5a8;
+      --noise: #ff5e7e;
+      --nofinger: #818cf8;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--bg-deep);
+      background-image:
+        radial-gradient(circle at 18% 12%, rgba(16, 245, 168, 0.08), transparent 36%),
+        radial-gradient(circle at 82% 18%, rgba(34, 211, 238, 0.08), transparent 38%),
+        radial-gradient(circle at 50% 90%, rgba(129, 140, 248, 0.07), transparent 45%);
+      color: #e2e8f0;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+
+    .glass {
+      background: var(--bg-panel);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    }
+
+    .glow-valid { box-shadow: 0 0 28px rgba(16, 245, 168, 0.24), inset 0 0 18px rgba(16, 245, 168, 0.08); border-color: rgba(16, 245, 168, 0.45) !important; }
+    .glow-noise { box-shadow: 0 0 28px rgba(255, 94, 126, 0.24), inset 0 0 18px rgba(255, 94, 126, 0.08); border-color: rgba(255, 94, 126, 0.45) !important; }
+    .glow-nofinger { box-shadow: 0 0 24px rgba(129, 140, 248, 0.22), inset 0 0 16px rgba(129, 140, 248, 0.08); border-color: rgba(129, 140, 248, 0.45) !important; }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.92); opacity: 0.75; }
+      70% { transform: scale(1.24); opacity: 0; }
+      100% { transform: scale(1.24); opacity: 0; }
+    }
+    .pulse-ring { animation: pulseRing 1.2s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+
+    @keyframes flowDash { to { stroke-dashoffset: -24; } }
+    .edge-active { stroke-dasharray: 6 6; animation: flowDash 0.65s linear infinite; }
+
+    .tab-btn.active {
+      background: linear-gradient(135deg, rgba(16, 245, 168, 0.18), rgba(34, 211, 238, 0.14));
+      border-color: rgba(16, 245, 168, 0.48);
+      color: #f8fafc;
+    }
+
+    .tree-pill.selected {
+      background: rgba(34, 211, 238, 0.18);
+      border-color: rgba(34, 211, 238, 0.65);
+      color: #ffffff;
+    }
+  </style>
+</head>
+<body class="antialiased selection:bg-emerald-400/30 selection:text-emerald-200">
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden max-w-sm rounded-xl border border-cyan-400/40 bg-slate-900/95 px-4 py-3 text-sm text-slate-100 shadow-2xl backdrop-blur">
+    <span id="toastText"></span>
+  </div>
+
+  <div class="mx-auto max-w-[1600px] px-4 py-4 sm:px-5">
+    <!-- Header -->
+    <header class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div class="flex items-center gap-3">
+        <div class="relative flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/10">
+          <span id="headerPulseRing" class="pulse-ring absolute inset-0 rounded-xl border border-emerald-400/60"></span>
+          <svg class="h-5 w-5 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="2 12 6 12 9 4 14 20 17 12 22 12"></polyline>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight text-white sm:text-xl">TinyPulse Visualizer</h1>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <nav class="flex rounded-xl border border-slate-700/60 bg-slate-900/70 p-1">
+          <button id="tabLive" type="button" class="tab-btn active rounded-lg border border-transparent px-3.5 py-1.5 text-xs font-semibold text-slate-300 transition sm:text-sm">
+            Live Serial
+          </button>
+          <button id="tabValidation" type="button" class="tab-btn rounded-lg border border-transparent px-3.5 py-1.5 text-xs font-semibold text-slate-300 transition sm:text-sm">
+            Session &amp; CSV Validation
+          </button>
+        </nav>
+
+        <button id="btnClear" type="button" class="rounded-xl border border-slate-700 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500">
+          Clear Buffer
+        </button>
+
+        <label for="csvUpload" class="cursor-pointer rounded-xl border border-cyan-400/35 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/20">
+          Validate CSV
+        </label>
+        <input id="csvUpload" type="file" accept=".csv" class="hidden" />
+      </div>
+    </header>
+
+    <!-- ===================== VIEW 1: LIVE SERIAL ===================== -->
+    <main id="viewLive" class="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+      <!-- LEFT COLUMN: PPG Oscilloscope + BPM & ESP8266 Verdict Card -->
+      <div class="flex flex-col gap-4 lg:col-span-6">
+        <!-- 1. Real-Time PPG Oscilloscope -->
+        <section class="glass relative flex flex-col justify-between rounded-2xl p-4">
+          <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-white">1. Live ESP8266 PPG Stream (150-Sample Window)</h2>
+              <p class="text-xs text-slate-400">Plotting raw <code class="mono text-cyan-300">S,&lt;val&gt;</code> frames directly from your NodeMCU</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <span id="sampleCounter" class="mono rounded-lg border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-[11px] text-slate-300">0 / 150 samples</span>
+              <span id="rateBadge" class="mono rounded-lg border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 text-[11px] text-cyan-300">-- Hz</span>
+            </div>
+          </div>
+
+          <div class="relative h-52 w-full overflow-hidden rounded-xl border border-slate-800 bg-slate-950/90 sm:h-56">
+            <canvas id="ppgCanvas" class="h-full w-full"></canvas>
+            <div id="emptyOverlay" class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-slate-950/70 px-4 text-center">
+              <div class="mono text-sm font-semibold text-cyan-300">Waiting for live ESP8266 serial frames...</div>
+              <p class="mt-1.5 max-w-md text-xs text-slate-400">
+                Run <span class="mono text-slate-200">python -m visualiser.app --port COM3</span> from your <span class="mono text-slate-200">tinypulse/</span> folder (close PlatformIO Serial Monitor first so the COM port is free).
+              </p>
+            </div>
+            <div class="pointer-events-none absolute left-3 top-2 flex items-center gap-3 text-[11px] text-slate-400">
+              <span class="flex items-center gap-1.5"><span class="h-2 w-2 rounded-full bg-emerald-400"></span>Live PPG</span>
+              <span class="flex items-center gap-1.5"><span class="h-2 w-2 rotate-45 bg-cyan-300"></span>Detected Peaks</span>
+              <span class="flex items-center gap-1.5"><span class="h-0.5 w-3 bg-slate-400"></span>Window Mean</span>
+            </div>
+            <div id="rangeBadge" class="mono pointer-events-none absolute right-3 top-2 rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-300">
+              Range: --
+            </div>
+          </div>
+
+          <!-- Hardware Serial Frame Log -->
+          <div class="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-950/60 px-3 py-1.5 text-xs">
+            <span class="text-slate-400">Latest ESP8266 Frame:</span>
+            <span id="lastFrameText" class="mono text-slate-200">--</span>
+          </div>
+        </section>
+
+        <!-- 2. Hardware Verdict & BPM Card (Synced 1:1 with ESP8266 Q,... frame & OLED) -->
+        <section id="verdictCard" class="glass rounded-2xl p-4">
+          <div class="mb-3 flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">2. ESP8266 On-Device Verdict &amp; Heart Rate</h2>
+          </div>
+
+          <div class="grid grid-cols-1 items-center gap-4 sm:grid-cols-12">
+            <!-- Circular BPM / Status Gauge -->
+            <div class="flex flex-col items-center text-center sm:col-span-5">
+              <div class="relative flex h-32 w-32 items-center justify-center">
+                <svg class="h-full w-full -rotate-90" viewBox="0 0 120 120">
+                  <circle cx="60" cy="60" r="50" fill="none" stroke="rgba(148,163,184,0.14)" stroke-width="9"></circle>
+                  <circle id="voteArc" cx="60" cy="60" r="50" fill="none" stroke="#64748b" stroke-width="9" stroke-linecap="round" stroke-dasharray="314.16" stroke-dashoffset="314.16" style="transition: stroke-dashoffset 0.35s ease, stroke 0.35s ease;"></circle>
+                </svg>
+                <div class="absolute inset-0 flex flex-col items-center justify-center">
+                  <span id="voteCount" class="mono text-3xl font-bold text-white">--</span>
+                  <span id="voteUnit" class="text-[10px] uppercase tracking-widest text-slate-400">BPM</span>
+                </div>
+              </div>
+              <div id="verdictLabel" class="mt-2 text-lg font-bold tracking-wide text-slate-300">WAITING...</div>
+              <p id="verdictSub" class="mt-0.5 text-[11px] text-slate-400">Awaiting first 150-sample window</p>
+            </div>
+
+            <!-- Session Counts & Telemetry Strip -->
+            <div class="flex flex-col gap-3 sm:col-span-7">
+              <div class="space-y-1.5 rounded-xl border border-slate-800/90 bg-slate-950/60 p-3">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-indigo-300">NO_FINGER</span>
+                  <span id="cnt0" class="mono text-slate-300">0 windows</span>
+                </div>
+                <div class="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                  <div id="barCnt0" class="h-full rounded-full bg-indigo-400 transition-all duration-300" style="width: 0%"></div>
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-emerald-300">VALID_PULSE</span>
+                  <span id="cnt1" class="mono text-slate-300">0 windows</span>
+                </div>
+                <div class="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                  <div id="barCnt1" class="h-full rounded-full bg-emerald-400 transition-all duration-300" style="width: 0%"></div>
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                  <span class="text-rose-300">MOTION_NOISE</span>
+                  <span id="cnt2" class="mono text-slate-300">0 windows</span>
+                </div>
+                <div class="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                  <div id="barCnt2" class="h-full rounded-full bg-rose-400 transition-all duration-300" style="width: 0%"></div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2 text-center">
+                <div class="rounded-lg border border-slate-800 bg-slate-900/70 py-1.5">
+                  <div id="telBpm" class="mono text-xs font-semibold text-rose-300">-- BPM</div>
+                  <div class="text-[10px] text-slate-400">Heart Rate</div>
+                </div>
+                <div class="rounded-lg border border-slate-800 bg-slate-900/70 py-1.5">
+                  <div id="telInfer" class="mono text-xs font-semibold text-cyan-300">-- ms</div>
+                  <div class="text-[10px] text-slate-400">ESP8266 Infer</div>
+                </div>
+                <div class="rounded-lg border border-slate-800 bg-slate-900/70 py-1.5">
+                  <div id="telHeap" class="mono text-xs font-semibold text-emerald-300">-- KB</div>
+                  <div class="text-[10px] text-slate-400">Free Heap</div>
+                </div>
+                <div class="rounded-lg border border-slate-800 bg-slate-900/70 py-1.5">
+                  <div id="telWindows" class="mono text-xs font-semibold text-indigo-300">0</div>
+                  <div class="text-[10px] text-slate-400">Windows</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN: 7-Tree Random Forest Path + Live Feature Vector -->
+      <div class="flex flex-col gap-4 lg:col-span-6">
+        <!-- 3. Live 7-Tree Decision Path -->
+        <section class="glass rounded-2xl p-4">
+          <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-white">3. Live 7-Tree Random Forest Path (<code class="mono text-cyan-300">model_weights.h</code>)</h2>
+              <p class="text-xs text-slate-400">Traces your real sensor feature vector through each exported decision tree</p>
+            </div>
+            <div id="treeSelector" class="flex flex-wrap gap-1"></div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-3 xl:grid-cols-12">
+            <div class="relative overflow-hidden rounded-xl border border-slate-800 bg-slate-950/90 p-2.5 xl:col-span-7">
+              <div class="mb-1.5 flex items-center justify-between text-xs">
+                <span id="activeTreeTitle" class="mono font-semibold text-cyan-300">Tree #0 — Waiting for real window</span>
+                <span id="activeTreeVote" class="mono rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300">Vote: --</span>
+              </div>
+              <div class="h-56 w-full">
+                <svg id="treeSvg" class="h-full w-full" viewBox="0 0 760 320" preserveAspectRatio="xMidYMid meet"></svg>
+              </div>
+            </div>
+
+            <div class="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/75 p-3 xl:col-span-5">
+              <div>
+                <h3 class="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">Live Branch Execution Trace</h3>
+                <ol id="traceList" class="max-h-52 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                  <li class="rounded-lg border border-slate-800 bg-slate-900/75 px-2.5 py-2 text-slate-400">Waiting for real hardware window...</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Live Feature Vector (6 Features in Compact 2x3 Grid) -->
+        <section class="glass rounded-2xl p-4">
+          <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-white">4. Live Feature Vector (<code class="mono text-cyan-300">extractPpgFeatures()</code>)</h2>
+              <p class="text-xs text-slate-400">Computed directly from your incoming 150-sample ESP8266 window</p>
+            </div>
+            <span class="mono text-[11px] text-slate-400">float features[6] · 24 bytes</span>
+          </div>
+          <div id="featureGrid" class="grid grid-cols-2 gap-2.5 sm:grid-cols-3"></div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ===================== VIEW 2: SESSION & CSV VALIDATION ===================== -->
+    <main id="viewValidation" class="hidden space-y-5">
+      <section class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div class="glass rounded-2xl p-4 sm:p-5 lg:col-span-6">
+          <h3 class="mb-2 text-sm font-semibold text-white">Live ESP8266 Inference Latency (µs)</h3>
+          <div class="relative h-60 w-full">
+            <canvas id="latencyChart"></canvas>
+          </div>
+        </div>
+        <div class="glass rounded-2xl p-4 sm:p-5 lg:col-span-6">
+          <h3 class="mb-2 text-sm font-semibold text-white">Live ESP8266 Free Heap (KB)</h3>
+          <div class="relative h-60 w-full">
+            <canvas id="heapChart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section class="glass rounded-2xl p-4 sm:p-5">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-semibold text-white">Real Dataset Validation (Upload <code class="mono text-cyan-300">datasets/raw/ppg_dataset.csv</code>)</h3>
+            <p id="csvStatus" class="text-xs text-slate-400">Click <strong>Validate CSV</strong> in the header to evaluate the exported Random Forest on your recorded sensor windows.</p>
+          </div>
+          <span id="csvAccBadge" class="mono rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-semibold text-slate-300">Accuracy: --</span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div class="overflow-x-auto lg:col-span-6">
+            <table class="w-full border-separate border-spacing-2 text-center text-xs">
+              <thead>
+                <tr class="text-slate-400">
+                  <th class="p-1 text-left font-medium">True \ Pred</th>
+                  <th class="p-1 font-semibold text-indigo-300">NO_FINGER</th>
+                  <th class="p-1 font-semibold text-emerald-300">VALID_PULSE</th>
+                  <th class="p-1 font-semibold text-rose-300">MOTION_NOISE</th>
+                </tr>
+              </thead>
+              <tbody id="cmBody"></tbody>
+            </table>
+          </div>
+
+          <div class="overflow-x-auto lg:col-span-6">
+            <table class="w-full text-left text-xs">
+              <thead>
+                <tr class="border-b border-slate-800 text-slate-400">
+                  <th class="pb-2 font-medium">Class</th>
+                  <th class="pb-2 text-right font-medium">Precision</th>
+                  <th class="pb-2 text-right font-medium">Recall</th>
+                  <th class="pb-2 text-right font-medium">F1-Score</th>
+                  <th class="pb-2 text-right font-medium">Support</th>
+                </tr>
+              </thead>
+              <tbody id="metricsBody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // Exported 7-tree Random Forest matching firmware/include/model_weights.h
+    const TREES = [
+      {"feat":3,"thresh":0.12745576,"left":{"feat":5,"thresh":0.28652510,"left":{"leaf":1},"right":{"feat":2,"thresh":192.34726,"left":{"leaf":1},"right":{"leaf":2}}},"right":{"feat":0,"thresh":57.82804,"left":{"leaf":0},"right":{"feat":0,"thresh":315.42468,"left":{"feat":1,"thresh":51.05378,"left":{"leaf":0},"right":{"leaf":2}},"right":{"leaf":2}}}},
+      {"feat":0,"thresh":58.04668,"left":{"leaf":0},"right":{"feat":2,"thresh":415.03366,"left":{"feat":1,"thresh":55.68433,"left":{"feat":3,"thresh":0.19694936,"left":{"leaf":1},"right":{"leaf":0}},"right":{"feat":0,"thresh":618.86659,"left":{"feat":3,"thresh":0.18523490,"left":{"leaf":1},"right":{"leaf":2}},"right":{"leaf":2}}},"right":{"leaf":2}}},
+      {"feat":0,"thresh":57.39077,"left":{"leaf":0},"right":{"feat":1,"thresh":77.60061,"left":{"feat":4,"thresh":7.6,"left":{"leaf":1},"right":{"feat":1,"thresh":2.44677,"left":{"leaf":0},"right":{"leaf":2}}},"right":{"leaf":2}}},
+      {"feat":2,"thresh":177.29097,"left":{"feat":3,"thresh":0.39841366,"left":{"feat":2,"thresh":75.13798,"left":{"feat":1,"thresh":20.15825,"left":{"leaf":0},"right":{"leaf":1}},"right":{"leaf":1}},"right":{"leaf":0}},"right":{"feat":3,"thresh":0.09597316,"left":{"feat":1,"thresh":67.99451,"left":{"leaf":1},"right":{"leaf":2}},"right":{"leaf":2}}},
+      {"feat":2,"thresh":74.10702,"left":{"feat":3,"thresh":0.39731543,"left":{"feat":1,"thresh":19.55710,"left":{"leaf":1},"right":{"leaf":1}},"right":{"leaf":0}},"right":{"feat":2,"thresh":173.59523,"left":{"leaf":1},"right":{"feat":3,"thresh":0.09731544,"left":{"feat":2,"thresh":321.83533,"left":{"leaf":1},"right":{"leaf":2}},"right":{"feat":1,"thresh":90.25710,"left":{"feat":5,"thresh":0.70612670,"left":{"leaf":1},"right":{"leaf":2}},"right":{"leaf":2}}}}},
+      {"feat":3,"thresh":0.42647956,"left":{"feat":4,"thresh":5.2,"left":{"feat":2,"thresh":177.57901,"left":{"leaf":1},"right":{"feat":3,"thresh":0.06979866,"left":{"leaf":1},"right":{"leaf":2}}},"right":{"feat":3,"thresh":0.10054912,"left":{"feat":2,"thresh":165.14249,"left":{"leaf":1},"right":{"feat":1,"thresh":55.92861,"left":{"leaf":1},"right":{"leaf":1}}},"right":{"feat":1,"thresh":81.76877,"left":{"feat":1,"thresh":55.37050,"left":{"leaf":0},"right":{"leaf":2}},"right":{"leaf":2}}}},"right":{"feat":1,"thresh":2.42204,"left":{"leaf":0},"right":{"feat":0,"thresh":64.88021,"left":{"leaf":0},"right":{"leaf":2}}}},
+      {"feat":0,"thresh":55.21742,"left":{"leaf":0},"right":{"feat":5,"thresh":0.43816929,"left":{"feat":2,"thresh":177.85109,"left":{"leaf":1},"right":{"feat":3,"thresh":0.08791947,"left":{"leaf":1},"right":{"feat":1,"thresh":96.72104,"left":{"leaf":1},"right":{"leaf":2}}}},"right":{"feat":2,"thresh":392.46558,"left":{"feat":3,"thresh":0.39463087,"left":{"leaf":2},"right":{"leaf":0}},"right":{"leaf":2}}}}
+    ];
+
+    const FEATURE_META = [
+      { name: 'Mean (DC)', short: 'mean', fmt: v => v.toFixed(1), desc: 'DC baseline' },
+      { name: 'Std Dev (AC)', short: 'std', fmt: v => v.toFixed(1), desc: 'AC spread' },
+      { name: 'Peak-to-Peak', short: 'ptp', fmt: v => v.toFixed(1), desc: 'max − min' },
+      { name: 'Zero-Cross Rate', short: 'zcr', fmt: v => v.toFixed(3), desc: 'Mean crossings' },
+      { name: 'Peak Count', short: 'peaks', fmt: v => v.toFixed(0), desc: '3s systolic peaks' },
+      { name: 'Diff Energy', short: 'diffE', fmt: v => v.toFixed(3), desc: 'Waveform jerk' }
+    ];
+
+    const CLASS_META = [
+      { id: 0, name: 'NO_FINGER', color: '#818cf8', glowClass: 'glow-nofinger', textClass: 'text-indigo-300', sub: 'ESP8266 reported no finger on sensor' },
+      { id: 1, name: 'VALID_PULSE', color: '#10f5a8', glowClass: 'glow-valid', textClass: 'text-emerald-300', sub: 'ESP8266 confirmed clean periodic PPG waveform' },
+      { id: 2, name: 'MOTION_NOISE', color: '#ff5e7e', glowClass: 'glow-noise', textClass: 'text-rose-300', sub: 'ESP8266 detected motion artifact or drift' }
+    ];
+
+    const WINDOW_SIZE = 150;
+    const state = {
+      buffer: [],
+      selectedTree: 0,
+      hwClass: null,
+      lastExtraction: null,
+      lastTraces: null,
+      classCounts: [0, 0, 0],
+      totalWindows: 0,
+      sampleTimestamps: [],
+      latencyHistory: [],
+      heapHistory: [],
+      windowLabels: [],
+      featPeaksSeen: [1, 1, 1, 0.5, 10, 1.5]
+    };
+
+    function extractPpgFeatures(buf) {
+      const n = buf.length;
+      if (n < 3) return null;
+      let sum = 0, minVal = buf[0], maxVal = buf[0];
+      for (let i = 0; i < n; i++) {
+        const v = buf[i];
+        sum += v;
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+      }
+      const meanVal = sum / n;
+
+      let sqSum = 0, diffSum = 0, zeroCross = 0;
+      for (let i = 0; i < n; i++) {
+        const centered = buf[i] - meanVal;
+        sqSum += centered * centered;
+        if (i > 0) {
+          diffSum += Math.abs(buf[i] - buf[i - 1]);
+          const prevC = buf[i - 1] - meanVal;
+          if ((prevC < 0 && centered >= 0) || (prevC >= 0 && centered < 0)) zeroCross++;
+        }
+      }
+
+      const stdVal = Math.sqrt(sqSum / n);
+      const peakThresh = meanVal + 0.35 * stdVal;
+      const peakIndices = [];
+      let lastPeakIdx = -15;
+      for (let i = 1; i < n - 1; i++) {
+        if (buf[i] > peakThresh && buf[i] > buf[i - 1] && buf[i] >= buf[i + 1]) {
+          if (i - lastPeakIdx >= 15) {
+            peakIndices.push(i);
+            lastPeakIdx = i;
+          }
+        }
+      }
+
+      return {
+        features: [
+          meanVal,
+          stdVal,
+          maxVal - minVal,
+          zeroCross / (n - 1),
+          peakIndices.length,
+          (diffSum / (n - 1)) / (stdVal + 1e-4)
+        ],
+        meanVal,
+        minVal,
+        maxVal,
+        peakIndices
+      };
+    }
+
+    function traceTree(node, features) {
+      const steps = [];
+      const pathIds = new Set();
+      let curr = node;
+      let id = '0';
+      pathIds.add(id);
+      while (curr.leaf === undefined) {
+        const val = features[curr.feat];
+        const goLeft = val <= curr.thresh;
+        steps.push({ feat: curr.feat, val, thresh: curr.thresh, goLeft, nodeId: id });
+        curr = goLeft ? curr.left : curr.right;
+        id = id + (goLeft ? 'L' : 'R');
+        pathIds.add(id);
+      }
+      return { pred: curr.leaf, steps, pathIds };
+    }
+
+    function predictForest(features) {
+      const votes = [0, 0, 0];
+      const traces = TREES.map(t => {
+        const tr = traceTree(t, features);
+        votes[tr.pred]++;
+        return tr;
+      });
+      let best = 0;
+      for (let c = 1; c < 3; c++) if (votes[c] > votes[best]) best = c;
+      return { pred: best, votes, traces };
+    }
+
+    // Oscilloscope Canvas (strictly plots state.buffer from real serial samples)
+    const ppgCanvas = document.getElementById('ppgCanvas');
+    const ppgCtx = ppgCanvas.getContext('2d');
+
+    function resizeCanvas() {
+      const rect = ppgCanvas.parentElement.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      ppgCanvas.width = Math.max(300, Math.floor(rect.width * dpr));
+      ppgCanvas.height = Math.max(180, Math.floor(rect.height * dpr));
+      ppgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function drawOscilloscope() {
+      const w = ppgCanvas.parentElement.clientWidth;
+      const h = ppgCanvas.parentElement.clientHeight;
+      if (!w || !h) return;
+      ppgCtx.clearRect(0, 0, w, h);
+
+      // Grid
+      ppgCtx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+      ppgCtx.lineWidth = 1;
+      for (let gx = 0; gx < w; gx += 48) { ppgCtx.beginPath(); ppgCtx.moveTo(gx, 0); ppgCtx.lineTo(gx, h); ppgCtx.stroke(); }
+      for (let gy = 0; gy < h; gy += 36) { ppgCtx.beginPath(); ppgCtx.moveTo(0, gy); ppgCtx.lineTo(w, gy); ppgCtx.stroke(); }
+
+      const buf = state.buffer;
+      if (buf.length < 2) return;
+
+      const minB = Math.min(...buf);
+      const maxB = Math.max(...buf);
+      const pad = Math.max(5, (maxB - minB) * 0.22);
+      const yMin = minB - pad;
+      const yMax = maxB + pad;
+      const yRange = Math.max(1e-3, yMax - yMin);
+
+      document.getElementById('rangeBadge').textContent = `Range: ${minB.toFixed(0)} – ${maxB.toFixed(0)}`;
+
+      const mapX = i => (i / (WINDOW_SIZE - 1)) * (w - 24) + 12;
+      const mapY = v => h - 20 - ((v - yMin) / yRange) * (h - 46);
+
+      const activeCls = state.hwClass !== null ? state.hwClass : 1;
+      const strokeColor = CLASS_META[activeCls].color;
+
+      // Window mean dashed line
+      if (state.lastExtraction) {
+        const my = mapY(state.lastExtraction.meanVal);
+        ppgCtx.save();
+        ppgCtx.setLineDash([5, 5]);
+        ppgCtx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ppgCtx.beginPath();
+        ppgCtx.moveTo(12, my);
+        ppgCtx.lineTo(w - 12, my);
+        ppgCtx.stroke();
+        ppgCtx.restore();
+      }
+
+      // Gradient fill
+      const grad = ppgCtx.createLinearGradient(0, 20, 0, h);
+      grad.addColorStop(0, activeCls === 1 ? 'rgba(16,245,168,0.22)' : activeCls === 2 ? 'rgba(255,94,126,0.22)' : 'rgba(129,140,248,0.20)');
+      grad.addColorStop(1, 'rgba(5,8,17,0)');
+      ppgCtx.beginPath();
+      for (let i = 0; i < buf.length; i++) {
+        const x = mapX(i), y = mapY(buf[i]);
+        if (i === 0) ppgCtx.moveTo(x, y); else ppgCtx.lineTo(x, y);
+      }
+      ppgCtx.lineTo(mapX(buf.length - 1), h - 10);
+      ppgCtx.lineTo(mapX(0), h - 10);
+      ppgCtx.closePath();
+      ppgCtx.fillStyle = grad;
+      ppgCtx.fill();
+
+      // Main glowing PPG line
+      ppgCtx.save();
+      ppgCtx.shadowColor = strokeColor;
+      ppgCtx.shadowBlur = 14;
+      ppgCtx.strokeStyle = strokeColor;
+      ppgCtx.lineWidth = 2.4;
+      ppgCtx.beginPath();
+      for (let i = 0; i < buf.length; i++) {
+        const x = mapX(i), y = mapY(buf[i]);
+        if (i === 0) ppgCtx.moveTo(x, y); else ppgCtx.lineTo(x, y);
+      }
+      ppgCtx.stroke();
+      ppgCtx.restore();
+
+      // Leading dot
+      const lx = mapX(buf.length - 1), ly = mapY(buf[buf.length - 1]);
+      ppgCtx.save();
+      ppgCtx.fillStyle = '#ffffff';
+      ppgCtx.shadowColor = strokeColor;
+      ppgCtx.shadowBlur = 14;
+      ppgCtx.beginPath();
+      ppgCtx.arc(lx, ly, 4, 0, Math.PI * 2);
+      ppgCtx.fill();
+      ppgCtx.restore();
+
+      // Detected peaks
+      if (state.lastExtraction) {
+        state.lastExtraction.peakIndices.forEach(idx => {
+          if (idx >= buf.length) return;
+          const px = mapX(idx), py = mapY(buf[idx]);
+          ppgCtx.save();
+          ppgCtx.translate(px, py - 9);
+          ppgCtx.rotate(Math.PI / 4);
+          ppgCtx.fillStyle = '#22d3ee';
+          ppgCtx.shadowColor = '#22d3ee';
+          ppgCtx.shadowBlur = 10;
+          ppgCtx.fillRect(-3.5, -3.5, 7, 7);
+          ppgCtx.restore();
+        });
+      }
+    }
+
+    function buildFeatureCards() {
+      document.getElementById('featureGrid').innerHTML = FEATURE_META.map((f, i) => `
+        <div class="rounded-xl border border-slate-800/90 bg-slate-950/65 p-3">
+          <div class="text-[11px] text-slate-400">f[${i}] · ${f.name}</div>
+          <div id="featVal${i}" class="mono mt-1 text-lg font-bold text-white">--</div>
+          <div class="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-800">
+            <div id="featBar${i}" class="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-200" style="width: 0%"></div>
+          </div>
+          <div class="mt-1 text-[10px] text-slate-500">${f.desc}</div>
+        </div>
+      `).join('');
+    }
+
+    function buildTreePills() {
+      const wrap = document.getElementById('treeSelector');
+      wrap.innerHTML = TREES.map((_, idx) => `
+        <button type="button" data-tree="${idx}" class="tree-pill ${idx === state.selectedTree ? 'selected' : ''} flex items-center gap-1.5 rounded-lg border border-slate-700/80 bg-slate-900/70 px-2.5 py-1 text-xs font-medium text-slate-300 transition hover:border-cyan-400/50">
+          <span id="treeDot${idx}" class="h-2 w-2 rounded-full bg-slate-500"></span>
+          <span class="mono">T${idx}</span>
+        </button>
+      `).join('');
+      wrap.querySelectorAll('button').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedTree = Number(btn.dataset.tree);
+          wrap.querySelectorAll('button').forEach(b => b.classList.remove('selected'));
+          btn.classList.add('selected');
+          renderSelectedTree();
+        });
+      });
+    }
+
+    function renderSelectedTree() {
+      if (!state.lastTraces) return;
+      const idx = state.selectedTree;
+      const root = TREES[idx];
+      const trace = state.lastTraces[idx];
+      const clsInfo = CLASS_META[trace.pred];
+
+      document.getElementById('activeTreeTitle').textContent = `Tree #${idx} — Real Hardware Feature Trace`;
+      const voteBadge = document.getElementById('activeTreeVote');
+      voteBadge.textContent = `Vote: ${clsInfo.name}`;
+      voteBadge.style.color = clsInfo.color;
+      voteBadge.style.borderColor = clsInfo.color + '66';
+      voteBadge.style.backgroundColor = clsInfo.color + '1a';
+
+      const nodes = [], edges = [];
+      function layout(node, id, depth, xMin, xMax) {
+        const x = (xMin + xMax) / 2;
+        const y = 30 + depth * 56;
+        const active = trace.pathIds.has(id);
+        nodes.push({ node, id, x, y, active });
+        if (node.leaf === undefined) {
+          const mid = (xMin + xMax) / 2;
+          const lId = id + 'L', rId = id + 'R';
+          const cy = 30 + (depth + 1) * 56;
+          edges.push({ x1: x, y1: y, x2: (xMin + mid) / 2, y2: cy, active: active && trace.pathIds.has(lId) });
+          edges.push({ x1: x, y1: y, x2: (mid + xMax) / 2, y2: cy, active: active && trace.pathIds.has(rId) });
+          layout(node.left, lId, depth + 1, xMin, mid);
+          layout(node.right, rId, depth + 1, mid, xMax);
+        }
+      }
+      layout(root, '0', 0, 20, 740);
+
+      let markup = `
+        <defs>
+          <filter id="neonGlow" x="-40%" y="-40%" width="180%" height="180%">
+            <feGaussianBlur stdDeviation="3.5" result="blur"/>
+            <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+          </filter>
+        </defs>
+      `;
+      edges.forEach(e => {
+        markup += e.active
+          ? `<line x1="${e.x1}" y1="${e.y1}" x2="${e.x2}" y2="${e.y2}" stroke="${clsInfo.color}" stroke-width="2.6" filter="url(#neonGlow)" class="edge-active" />`
+          : `<line x1="${e.x1}" y1="${e.y1}" x2="${e.x2}" y2="${e.y2}" stroke="rgba(148,163,184,0.18)" stroke-width="1.2" />`;
+      });
+      nodes.forEach(item => {
+        if (item.node.leaf !== undefined) {
+          const lm = CLASS_META[item.node.leaf];
+          const fill = item.active ? lm.color : 'rgba(15,23,42,0.92)';
+          const shortLbl = item.node.leaf === 0 ? 'NO_F' : item.node.leaf === 1 ? 'PULSE' : 'NOISE';
+          markup += `<g ${item.active ? 'filter="url(#neonGlow)"' : ''}><rect x="${item.x - 24}" y="${item.y - 12}" width="48" height="24" rx="12" fill="${fill}" stroke="${item.active ? '#fff' : lm.color + '55'}" stroke-width="${item.active ? 2 : 1}" /><text x="${item.x}" y="${item.y + 4}" text-anchor="middle" fill="${item.active ? '#050811' : lm.color}" font-size="9.5" font-weight="700" font-family="JetBrains Mono, monospace">${shortLbl}</text></g>`;
+        } else {
+          const fm = FEATURE_META[item.node.feat];
+          const ts = item.node.thresh >= 10 ? item.node.thresh.toFixed(0) : item.node.thresh.toFixed(2);
+          markup += `<g ${item.active ? 'filter="url(#neonGlow)"' : ''}><rect x="${item.x - 36}" y="${item.y - 13}" width="72" height="26" rx="7" fill="${item.active ? 'rgba(15,30,54,0.96)' : 'rgba(15,23,42,0.85)'}" stroke="${item.active ? clsInfo.color : 'rgba(148,163,184,0.28)'}" stroke-width="${item.active ? 2 : 1}" /><text x="${item.x}" y="${item.y + 3.5}" text-anchor="middle" fill="${item.active ? '#f8fafc' : '#94a3b8'}" font-size="9.5" font-weight="600" font-family="JetBrains Mono, monospace">${fm.short}≤${ts}</text></g>`;
+        }
+      });
+      document.getElementById('treeSvg').innerHTML = markup;
+
+      document.getElementById('traceList').innerHTML = trace.steps.map((s, i) => {
+        const fm = FEATURE_META[s.feat];
+        return `
+          <li class="rounded-lg border border-slate-800 bg-slate-900/75 px-3 py-2">
+            <div class="flex items-center justify-between">
+              <span class="mono font-semibold text-cyan-300">Depth ${i}: f[${s.feat}] (${fm.short})</span>
+              <span class="mono rounded px-1.5 py-0.5 text-[10px] ${s.goLeft ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}">${s.goLeft ? 'TRUE → L' : 'FALSE → R'}</span>
+            </div>
+            <div class="mono mt-1 text-[11px] text-slate-300">${fm.fmt(s.val)} ${s.goLeft ? '≤' : '>'} ${s.thresh >= 10 ? s.thresh.toFixed(1) : s.thresh.toFixed(3)}</div>
+          </li>
+        `;
+      }).join('') + `
+        <li class="rounded-lg border px-3 py-2 font-semibold" style="border-color:${clsInfo.color}66; background:${clsInfo.color}18; color:${clsInfo.color}">
+          <span class="mono">Leaf → ${clsInfo.name} (${clsInfo.id})</span>
+        </li>
+      `;
+    }
+
+    function updateFeatureAndTreeUI() {
+      const ext = extractPpgFeatures(state.buffer);
+      if (!ext) return;
+      state.lastExtraction = ext;
+      const res = predictForest(ext.features);
+      state.lastTraces = res.traces;
+
+      ext.features.forEach((v, i) => {
+        state.featPeaksSeen[i] = Math.max(state.featPeaksSeen[i], Math.abs(v), 1e-3);
+        document.getElementById(`featVal${i}`).textContent = FEATURE_META[i].fmt(v);
+        const pct = Math.max(4, Math.min(100, (Math.abs(v) / state.featPeaksSeen[i]) * 100));
+        document.getElementById(`featBar${i}`).style.width = `${pct}%`;
+      });
+
+      res.traces.forEach((tr, idx) => {
+        const dot = document.getElementById(`treeDot${idx}`);
+        if (dot) dot.style.backgroundColor = CLASS_META[tr.pred].color;
+      });
+      renderSelectedTree();
+    }
+
+    function applyHardwareVerdict(cls, inferUs, heap, bpm = 0) {
+      if (cls < 0 || cls > 2) return;
+      state.hwClass = cls;
+      state.classCounts[cls]++;
+      state.totalWindows++;
+
+      const meta = CLASS_META[cls];
+      const validBpm = cls === 1 && Number.isFinite(bpm) && bpm > 0;
+      const bpmRounded = validBpm ? Math.round(bpm) : 0;
+      const card = document.getElementById('verdictCard');
+      card.classList.remove('glow-valid', 'glow-noise', 'glow-nofinger');
+      card.classList.add(meta.glowClass);
+
+      const labelEl = document.getElementById('verdictLabel');
+      labelEl.textContent = meta.name;
+      labelEl.className = `mt-2 text-lg font-bold tracking-wide ${meta.textClass}`;
+      document.getElementById('verdictSub').textContent = meta.sub;
+
+      const voteCountEl = document.getElementById('voteCount');
+      const voteUnitEl = document.getElementById('voteUnit');
+      if (validBpm) {
+        voteCountEl.textContent = String(bpmRounded);
+        voteUnitEl.textContent = 'BPM';
+      } else {
+        voteCountEl.textContent = meta.id === 1 ? 'OK' : meta.id === 0 ? 'OFF' : 'ERR';
+        voteUnitEl.textContent = meta.id === 1 ? 'VALID' : meta.id === 0 ? 'NO FINGER' : 'NOISE';
+      }
+
+      const arc = document.getElementById('voteArc');
+      arc.style.stroke = meta.color;
+      arc.style.strokeDashoffset = '0';
+
+      for (let c = 0; c < 3; c++) {
+        document.getElementById(`cnt${c}`).textContent = `${state.classCounts[c]} windows`;
+        document.getElementById(`barCnt${c}`).style.width = `${(state.classCounts[c] / Math.max(1, state.totalWindows)) * 100}%`;
+      }
+
+      document.getElementById('telBpm').textContent = validBpm ? `${bpmRounded} BPM` : '-- BPM';
+      document.getElementById('telInfer').textContent = `${(inferUs / 1000).toFixed(2)} ms`;
+      document.getElementById('telHeap').textContent = `${(heap / 1024).toFixed(1)} KB`;
+      document.getElementById('telWindows').textContent = String(state.totalWindows);
+      document.getElementById('lastFrameText').textContent = `Q,${cls},${inferUs},${heap},${(bpm || 0).toFixed(1)}  →  ${meta.name} | ${validBpm ? bpmRounded + ' BPM' : '-- BPM'} | ${inferUs} us | ${heap} B`;
+
+      // Update live telemetry charts
+      state.windowLabels.push(`W${state.totalWindows}`);
+      state.latencyHistory.push(inferUs);
+      state.heapHistory.push(+(heap / 1024).toFixed(2));
+      if (state.windowLabels.length > 40) {
+        state.windowLabels.shift();
+        state.latencyHistory.shift();
+        state.heapHistory.shift();
+      }
+      if (latencyChartInst) { latencyChartInst.update('none'); }
+      if (heapChartInst) { heapChartInst.update('none'); }
+
+      updateFeatureAndTreeUI();
+    }
+
+    // Live Telemetry Charts & Real CSV Confusion Matrix
+    let latencyChartInst = null;
+    let heapChartInst = null;
+
+    function initTelemetryCharts() {
+      const grid = { color: 'rgba(148,163,184,0.1)' };
+      const tick = { color: '#94a3b8', font: { size: 11 } };
+
+      latencyChartInst = new Chart(document.getElementById('latencyChart'), {
+        type: 'line',
+        data: {
+          labels: state.windowLabels,
+          datasets: [{ label: 'Inference (µs)', data: state.latencyHistory, borderColor: '#22d3ee', backgroundColor: 'rgba(34,211,238,0.12)', fill: true, tension: 0.25, pointRadius: 2 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { grid, ticks: tick }, x: { grid: { display: false }, ticks: tick } }, plugins: { legend: { display: false } } }
+      });
+
+      heapChartInst = new Chart(document.getElementById('heapChart'), {
+        type: 'line',
+        data: {
+          labels: state.windowLabels,
+          datasets: [{ label: 'Free Heap (KB)', data: state.heapHistory, borderColor: '#10f5a8', backgroundColor: 'rgba(16,245,168,0.12)', fill: true, tension: 0.25, pointRadius: 2 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { grid, ticks: tick }, x: { grid: { display: false }, ticks: tick } }, plugins: { legend: { display: false } } }
+      });
+    }
+
+    function renderConfusionMatrix(cm) {
+      const total = cm.flat().reduce((a, b) => a + b, 0);
+      const maxCell = Math.max(1, ...cm.flat());
+      document.getElementById('cmBody').innerHTML = cm.map((row, r) => {
+        const cells = row.map((val, c) => {
+          const intensity = val / maxCell;
+          const isDiag = r === c;
+          const bg = isDiag ? `rgba(16,245,168,${0.12 + intensity * 0.42})` : val > 0 ? `rgba(255,94,126,${0.15 + intensity * 0.45})` : 'rgba(15,23,42,0.7)';
+          return `<td class="mono rounded-xl py-4 text-base font-bold text-white" style="background:${bg}; border:1px solid rgba(51,65,85,0.6)">${val}</td>`;
+        }).join('');
+        return `<tr><td class="pr-2 text-left font-semibold ${CLASS_META[r].textClass}">${CLASS_META[r].name}</td>${cells}</tr>`;
+      }).join('');
+
+      let correct = 0;
+      document.getElementById('metricsBody').innerHTML = CLASS_META.map((cls, c) => {
+        const tp = cm[c][c]; correct += tp;
+        const fp = cm[0][c] + cm[1][c] + cm[2][c] - tp;
+        const fn = cm[c][0] + cm[c][1] + cm[c][2] - tp;
+        const support = cm[c][0] + cm[c][1] + cm[c][2];
+        const prec = (tp + fp) ? tp / (tp + fp) : 0;
+        const rec = (tp + fn) ? tp / (tp + fn) : 0;
+        const f1 = (prec + rec) ? (2 * prec * rec) / (prec + rec) : 0;
+        return `<tr><td class="py-2.5 font-semibold ${cls.textClass}">${cls.name}</td><td class="mono py-2.5 text-right">${(prec * 100).toFixed(1)}%</td><td class="mono py-2.5 text-right">${(rec * 100).toFixed(1)}%</td><td class="mono py-2.5 text-right font-semibold text-white">${f1.toFixed(3)}</td><td class="mono py-2.5 text-right text-slate-400">${support}</td></tr>`;
+      }).join('');
+
+      document.getElementById('csvAccBadge').textContent = total ? `Accuracy: ${((correct / total) * 100).toFixed(1)}% (${correct}/${total})` : 'Accuracy: --';
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      document.getElementById('toastText').textContent = msg;
+      el.classList.remove('hidden');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), 3400);
+    }
+
+    // Connect to Python SerialBridge (/stream)
+    function initSerialStream() {
+      try {
+        const es = new EventSource('/stream');
+        es.onmessage = (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'sample') {
+            const val = Number(msg.value);
+            if (Number.isNaN(val)) return;
+            document.getElementById('emptyOverlay').classList.add('hidden');
+            state.buffer.push(val);
+            if (state.buffer.length > WINDOW_SIZE) state.buffer.shift();
+            document.getElementById('sampleCounter').textContent = `${state.buffer.length} / ${WINDOW_SIZE} samples`;
+
+            const now = performance.now();
+            state.sampleTimestamps.push(now);
+            if (state.sampleTimestamps.length > 30) state.sampleTimestamps.shift();
+            if (state.sampleTimestamps.length >= 2) {
+              const dt = (state.sampleTimestamps[state.sampleTimestamps.length - 1] - state.sampleTimestamps[0]) / 1000;
+              if (dt > 0) document.getElementById('rateBadge').textContent = `${((state.sampleTimestamps.length - 1) / dt).toFixed(1)} Hz`;
+            }
+
+            if (state.buffer.length >= 20 && state.buffer.length % 5 === 0) {
+              updateFeatureAndTreeUI();
+            }
+          } else if (msg.type === 'telemetry') {
+            document.getElementById('emptyOverlay').classList.add('hidden');
+            applyHardwareVerdict(Number(msg.cls), Number(msg.infer_us), Number(msg.heap), Number(msg.bpm || 0));
+          }
+        };
+      } catch (_) {}
+    }
+
+    function wireControls() {
+      const tabLive = document.getElementById('tabLive');
+      const tabVal = document.getElementById('tabValidation');
+      const viewLive = document.getElementById('viewLive');
+      const viewVal = document.getElementById('viewValidation');
+
+      tabLive.addEventListener('click', () => {
+        tabLive.classList.add('active'); tabVal.classList.remove('active');
+        viewLive.classList.remove('hidden'); viewVal.classList.add('hidden');
+        resizeCanvas();
+      });
+      tabVal.addEventListener('click', () => {
+        tabVal.classList.add('active'); tabLive.classList.remove('active');
+        viewVal.classList.remove('hidden'); viewLive.classList.add('hidden');
+      });
+
+      document.getElementById('btnClear').addEventListener('click', () => {
+        state.buffer = [];
+        state.classCounts = [0, 0, 0];
+        state.totalWindows = 0;
+        document.getElementById('emptyOverlay').classList.remove('hidden');
+        document.getElementById('sampleCounter').textContent = `0 / ${WINDOW_SIZE} samples`;
+        showToast('Cleared live buffer.');
+      });
+
+      document.getElementById('csvUpload').addEventListener('change', e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+          const lines = String(ev.target.result).trim().split(/\r?\n/);
+          const cm = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+          let count = 0;
+          for (let i = 1; i < lines.length; i++) {
+            const cols = lines[i].split(',').map(Number);
+            if (cols.length >= 20 && cols[0] >= 0 && cols[0] <= 2) {
+              const ext = extractPpgFeatures(cols.slice(1));
+              if (ext) {
+                const pred = predictForest(ext.features).pred;
+                cm[cols[0]][pred]++;
+                count++;
+              }
+            }
+          }
+          if (!count) { showToast('No valid PPG rows found in CSV.'); return; }
+          document.getElementById('csvStatus').textContent = `Evaluated ${count} real windows from ${file.name}.`;
+          renderConfusionMatrix(cm);
+          tabVal.click();
+          showToast(`Validated ${count} real windows from ${file.name}`);
+        };
+        reader.readAsText(file);
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+    }
+
+    function animate() {
+      drawOscilloscope();
+      requestAnimationFrame(animate);
+    }
+
+    window.addEventListener('load', () => {
+      buildFeatureCards();
+      buildTreePills();
+      wireControls();
+      resizeCanvas();
+      initTelemetryCharts();
+      renderConfusionMatrix([[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+      initSerialStream();
+      requestAnimationFrame(animate);
+    });
+  </script>
+</body>
+</html>
