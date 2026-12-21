@@ -2,6 +2,16 @@
 
 An end-to-end TinyML photoplethysmography (PPG) signal quality classifier and gated heart-rate monitor running on an **ESP8266 NodeMCU v2**, paired with a **GM009605 0.96" I2C OLED display** and a local **TinyPulse Visualizer** web dashboard streamed over USB serial.
 
+
+https://github.com/user-attachments/assets/c0375471-6f72-411e-9f39-e9e9f3c5f9de
+
+
+
+<img width="1877" height="4160" alt="WhatsApp Image 2026-12-21 at 20 17 06" src="https://github.com/user-attachments/assets/02838661-3963-43b5-89eb-4fbebcf32f77" />
+<img width="1877" height="4160" alt="WhatsApp Image 2026-12-21 at 20 17 07" src="https://github.com/user-attachments/assets/30d616c5-637f-4f7a-bfca-f39ed5c352c5" />
+
+
+
 ## What It Does
 
 - **On-Device TinyML Classification:** Evaluates every 150-sample (3-second at 50 Hz) PPG window directly on the ESP8266 using an exported 7-tree, depth-5 Random Forest (`model_weights.h`) with zero dynamic heap allocation.
@@ -14,7 +24,7 @@ An end-to-end TinyML photoplethysmography (PPG) signal quality classifier and ga
 
 ## Hardware & Wiring
 
-| Component | Pin | ESP8266 NodeMCU Pin | Notes |
+| Component | Pin | ESP8266 NodeMCU Pin | Notes 
 | --- | --- | --- | --- |
 | **MAX30102 PPG Sensor** (`USE_MAX30102 1`) | `SDA` | `D2` (`GPIO4`) | Default hardware I2C bus |
 | | `SCL` | `D1` (`GPIO5`) | Configured at `200 Hz / 4 avg = 50 Hz` |
